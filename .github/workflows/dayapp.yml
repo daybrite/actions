@@ -2221,8 +2221,27 @@ jobs:
           # need the window; `devicectl` turns the device itself.
           args=(devices boot --target ios-uikit --device "$PROFILE" --wait --headless)
           [ -n "${DEVICE_OS:-}" ] && args+=(--os "$DEVICE_OS")
-          [ -n "${DEVICE_ORIENTATION:-}" ] && args+=(--orientation "$DEVICE_ORIENTATION")
+          if [[ "${DEVICE_ORIENTATION:-}" != landscape ]]; then
+            [ -n "${DEVICE_ORIENTATION:-}" ] && args+=(--orientation "$DEVICE_ORIENTATION")
+            exec "$DAY_BIN" "${args[@]}"
+          fi
+          # A cold boot can take minutes. Bound only orientation on the already-booted
+          # iPad: CoreDevice can stall or temporarily report the capability unavailable.
           "$DAY_BIN" "${args[@]}"
+          rotate=(timeout -k 5s 90s "$DAY_BIN" "${args[@]}" --orientation landscape)
+          boot_log="$RUNNER_TEMP/ios-boot.log"
+          if "${rotate[@]}" 2>&1 | tee "$boot_log"; then
+            exit 0
+          else
+            status=$?
+          fi
+          if [[ "$status" == 124 ]] || grep -Eq 'Device Orientation.*not supported|devicectl got stuck setting the orientation' "$boot_log"; then
+            echo "::warning::CoreDevice could not rotate the booted simulator. Retrying landscape orientation."
+            sleep 5
+            "${rotate[@]}"
+          else
+            exit "$status"
+          fi
 
       # A hosted Windows runner's desktop is 1024x768, and Windows will not open a window larger
       # than the desktop: the 1280x800 window the default capture size asks for would come back
@@ -2598,9 +2617,11 @@ jobs:
           (root / 'job.json').write_text(json.dumps(data), encoding='utf-8')
           PY
       - name: Upload dayscript reports
+        id: upload-reports
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v7
-        with:
+        with: &dayscript-report-upload
           name: ${{ inputs.artifact-prefix }}dayscript-reports-${{ matrix.shots_artifact }}-${{ github.run_attempt }}
           path: ${{ inputs.project-path }}/build/day${{ matrix.flavor != '' && format('/flavors/{0}', matrix.flavor) || '' }}/reports/dayscript/
           if-no-files-found: warn
@@ -2615,9 +2636,11 @@ jobs:
           retention-days: 7
 
       - name: Upload screenshots
+        id: upload-screenshots
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v7
-        with:
+        with: &screenshot-upload
           # `screenshots-<target>` for the primary profile — the name every consumer already
           # reads — and `screenshots-<target>-<slug>` for each additional device, each under the
           # caller's artifact prefix, as the packages are.
@@ -2627,6 +2650,20 @@ jobs:
           # Uploaded even when the leg fails, so a re-run of the failed leg must replace it: the
           # website then assembles the re-run's screenshots with the other legs' first ones.
           overwrite: true
+      # A runner can lose DNS for the artifact service after its walkthrough passed.
+      # Both uploads replace their named artifact, so retrying a partial upload is safe.
+      - name: Wait before retrying artifact uploads
+        if: ${{ !cancelled() && (steps.upload-reports.outcome == 'failure' || steps.upload-screenshots.outcome == 'failure') }}
+        shell: bash
+        run: sleep 10
+      - name: Retry dayscript report upload
+        if: ${{ !cancelled() && steps.upload-reports.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with: *dayscript-report-upload
+      - name: Retry screenshot upload
+        if: ${{ !cancelled() && steps.upload-screenshots.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with: *screenshot-upload
       # A dead emulator cannot supply an app crash log. Preserve host pressure and kernel
       # evidence too, and bound every guest probe so diagnostics cannot hang the failed job.
       - name: Collect Android failure diagnostics

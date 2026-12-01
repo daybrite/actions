@@ -210,8 +210,10 @@ runs:
           DIR="$(cygpath -u "$RUNNER_TEMP" 2>/dev/null || printf '%s' "$RUNNER_TEMP")/day-cli-release"
           rm -rf "$DIR"
           mkdir -p "$DIR"
-          curl -fsSL --retry 3 -o "$DIR/$ASSET" "$BASE/$ASSET"
-          curl -fsSL --retry 3 -o "$DIR/SHA256SUMS" "$BASE/SHA256SUMS"
+          # GitHub's release redirect can return HTTP 618. Revalidate the redirect
+          # and retry that response as well as curl's usual transient errors.
+          curl -fsSL --retry 3 --retry-all-errors -H 'Cache-Control: no-cache' -o "$DIR/$ASSET" "$BASE/$ASSET"
+          curl -fsSL --retry 3 --retry-all-errors -H 'Cache-Control: no-cache' -o "$DIR/SHA256SUMS" "$BASE/SHA256SUMS"
           WANT="$(awk -v f="$ASSET" '$2 == f || $2 == "*" f { print $1 }' "$DIR/SHA256SUMS")"
           # Hash stdin: given a path with a backslash (any Windows runner's), GNU sha256sum
           # escapes the name and starts its line with `\`.

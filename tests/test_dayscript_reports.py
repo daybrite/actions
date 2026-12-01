@@ -126,6 +126,19 @@ class DayscriptReportTests(unittest.TestCase):
         self.assertIs(action['runs']['steps'][0]['continue-on-error'], True)
         self.assertEqual(action['runs']['steps'][1]['if'], 'always()')
 
+    def test_failed_report_and_screenshot_uploads_each_get_one_required_retry(self):
+        steps = {step.get('name'): step for step in WORKFLOW['jobs']['build']['steps']}
+        for upload_name, retry_name in [('Upload dayscript reports', 'Retry dayscript report upload'),
+                                        ('Upload screenshots', 'Retry screenshot upload')]:
+            with self.subTest(upload=upload_name):
+                upload, retry = steps[upload_name], steps[retry_name]
+                self.assertTrue(upload['continue-on-error'])
+                self.assertEqual(retry['if'], "${{ !cancelled() && steps." + upload['id'] + ".outcome == 'failure' }}")
+                self.assertFalse(retry.get('continue-on-error', False))
+                self.assertEqual(retry['uses'], upload['uses'])
+                self.assertEqual(retry['with'], upload['with'])
+                self.assertTrue(retry['with']['overwrite'])
+
 
 if __name__ == '__main__':
     unittest.main()
