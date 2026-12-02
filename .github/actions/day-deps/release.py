@@ -65,6 +65,18 @@ def graph_errors(root, metadata):
     return errors
 
 
+def project_errors(root):
+    errors = []
+    for name in (".cargo/config", ".cargo/config.toml"):
+        path = root / name
+        if path.exists():
+            config = tomllib.loads(path.read_text())
+            if any(config.get(key) for key in ("patch", "paths", "source")):
+                errors.append(f"{name}: release builds cannot use source overrides")
+    errors.extend(manifest_errors(tomllib.loads((root / "Cargo.toml").read_text()), "Cargo.toml"))
+    return errors
+
+
 def validate(root, require_tracked=True):
     root = root.resolve()
     lock_path = root / "Cargo.lock"
@@ -75,14 +87,7 @@ def validate(root, require_tracked=True):
         subprocess.run(["git", "diff", "--exit-code", "HEAD", "--", "Cargo.lock"],
                        cwd=root, check=True, capture_output=True)
     lock = tomllib.loads(before.decode())
-    errors = lock_errors(lock)
-    for name in (".cargo/config", ".cargo/config.toml"):
-        path = root / name
-        if path.exists():
-            config = tomllib.loads(path.read_text())
-            if any(config.get(key) for key in ("patch", "paths", "source")):
-                errors.append(f"{name}: release builds cannot use source overrides")
-    errors.extend(manifest_errors(tomllib.loads((root / "Cargo.toml").read_text()), "Cargo.toml"))
+    errors = lock_errors(lock) + project_errors(root)
     if errors:
         raise ValueError("\n".join(errors))
     metadata = json.loads(subprocess.check_output(

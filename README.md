@@ -180,31 +180,64 @@ macOS GTK/Qt scripts and HarmonyOS emulator runs. It does not ignore every test 
 
 ### Which Day version is tested?
 
-The default `day-deps: auto` chooses dependencies by event and matches the CLI to them:
+#### App release dependencies
 
-| Event | Day dependencies |
+The app workflow detects the App Fair flavor manifest, `Day-appfair.toml`, in the selected
+`project-path`. Other Day apps can opt in with `day-deps: app`. The app's workflow only needs
+to declare the events it wants, and can override the standard `fmt test` preflight checks.
+
+| Caller event | Dependencies and CLI |
 |---|---|
-| Branch push or pull request | Default branches of Day and its pieces and parts |
-| Version tag, scheduled run, or manual run | Newest published versions allowed by the project's requirements |
+| Push, pull request or ordinary manual run | Checked-in crates.io lock and matching released Day CLI |
+| Schedule | Newest compatible published Day crates and matching released CLI |
+| Manual branch run with the caller's boolean `day-main` selected | Day main |
+| Tag or release event, including a manual run on a tag | Checked-in crates.io lock and matching released Day CLI |
 
-App Fair apps select `day-deps: release` on tag refs (including manual tag runs and
-`release` events). This requires a checked-in, unchanged crates.io-only `Cargo.lock`, validates
-it with `cargo metadata --locked`, rejects Git/local source overrides, and uses the published
-Day CLI matching the locked framework. Missing or stale locks fail; release mode never runs
-`cargo update` or regenerates the lock. First-party crates inside the app workspace are allowed.
+Tag builds and App Fair submission rebuilds verify the committed graph with
+`cargo metadata --locked`. Missing or inconsistent locks, external Git/path crates and source
+overrides fail validation. Keep pre-1.0 Day requirements at `"0.*"` and use paths for first-party
+workspace crates. Refresh the lock and test before preparing the release tag.
 
-```yaml
-day-deps: ${{ startsWith(github.ref, 'refs/tags/') && 'release' || inputs.day-main && 'main' || 'auto' }}
+**Daily update PRs.** To enable Dependabot version updates, copy the
+[Cargo configuration](.github/actions/day-deps/dependabot.yml) to the app's
+`.github/dependabot.yml` on its default branch. For apps already using Dependabot, add the Cargo
+entry to their existing configuration. The template checks every day and groups Day and other
+crates into separate lockfile-only PRs. Each app owns its schedule.
+[GitHub’s Dependabot configuration guide](https://docs.github.com/en/code-security/concepts/supply-chain-security/about-the-dependabot-yml-file)
+
+**Local release hooks.** Use a persistent checkout of `daybrite/actions` at `v1`. From each
+app clone, install the shared hooks once with Git, Cargo and Python 3.11 or newer.
+
+```sh
+python3 /path/to/actions/.github/actions/day-deps/release_lock.py install
 ```
 
-Prepare release locks in a clean checkout without `.cargo` overrides, validate the app against
-that graph, and include the lock in the release commit before tagging. Development builds may
-rewrite their working lock; do not accidentally replace the release lock with a local-patch lock.
-A newly required crate must be published to crates.io before preparing the app's release lock.
+This sets that clone's `core.hooksPath` and adds the `git day-lock` alias. If you maintain a
+custom hooks directory, you can invoke the shared pre-commit and pre-push scripts from it.
+Updating the shared checkout updates the hooks for every clone pointing to it.
 
-Set `day-deps: published` or `day-deps: main` to make that choice explicit. Use `locked` to
-keep the manifest and lockfile unchanged, or a full Day commit SHA to pin Day within a `main`
-build. The workflow resolves dependencies once for all platform jobs.
+Stage the app version or build-number change, then prepare the release graph.
+
+```sh
+git day-lock refresh
+git diff -- Cargo.lock
+git add Cargo.lock
+git day-lock check
+```
+
+The hooks export the Git index to a temporary directory, excluding unstaged edits and ignored
+Cargo patches. The pre-commit hook checks freshness on staged release bumps. Pre-push checks the
+commit behind each new version tag. Both consult crates.io. The manual refresh writes only the
+working `Cargo.lock` for review.
+
+#### Other dependency modes
+
+For callers without the App Fair manifest or an explicit `app` selection, `auto` retains the
+development convention. Branch pushes and pull requests test Day main. Schedules, version-tag
+pushes and manual runs test published Day crates. The standalone dependency action and library
+workflow retain their own defaults. Explicit `published`, `main`, `release`, `locked` and full
+Day commit selections are available for development. App release tags always use the strict
+release policy when the app convention applies.
 
 To check compatibility with published Day releases nightly, add a schedule under `on:`.
 Use `America/New_York` so it stays at the same Eastern time through daylight-saving changes:

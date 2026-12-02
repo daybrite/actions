@@ -5,8 +5,8 @@
 # showcase pipeline, reduced to: install the day CLI, build the project, run its dayscripts
 # (capturing screenshots), and `day pack` a distributable. Everything waits on a `preflight` job
 # that checks reserved project names, rejects retired Day crate names, and runs Rust checks
-# (inputs.preflight-checks — `cargo fmt --all -- --check` by default, clippy/check/test opt-in) so a formatting slip fails one ubuntu job, not every
-# runner in the matrix. On a semantic-version tag (vX.Y.Z), a
+# (inputs.preflight-checks) so a formatting or test failure stops the run before the platform
+# jobs start. On a semantic-version tag (vX.Y.Z), a
 # final job attaches every package and a per-target screenshot zip to the GitHub release. Packages
 # are packed with `--no-version-in-name` (version-less filenames like app-fair.aab); each asset
 # name is normalized to lowercase-kebab, tagged with its platform-toolkit combo, and stripped of
@@ -81,20 +81,14 @@ on:
         required: true
       day-deps:
         description: >-
-          Which day the project's Day dependencies resolve to. "release": the checked-in
-          crates.io-only Cargo.lock, validated with --locked and never updated or regenerated;
-          the CLI is the published version matching the locked framework. "published": the newest release
-          on crates.io its version requirements accept (the lock's day crates are updated to
-          it). "main": the head of each Day repository's default branch, through `day patch
-          --main` (a full 40-hex day commit instead pins day itself to that commit). "locked":
-          exactly what the manifest and Cargo.lock say, for a project that takes day from git at
-          a pinned revision. "auto" (default) picks by the event: a scheduled run and a version
-          tag build against "published", what someone who builds the app gets; a push to any
-          branch, a pull request, and anything else build against "main", so a change there
-          that breaks the app shows up before it is released; a manual run takes "published",
-          and a caller that wants a choice there declares a `workflow_dispatch` boolean of its
-          own and passes "main" when it is ticked (see the README). The day revision (or
-          release) is resolved once, in preflight, and every leg builds the same one.
+          "auto" detects App Fair projects by Day-appfair.toml in project-path. Their pushes,
+          PRs and releases use the checked-in crates.io lock and its matching CLI. Schedules
+          test published updates. A manual branch run can select main with a day-main checkbox.
+          "app" enables the same convention in any app. Tags and release events under this
+          convention always use "release". Other projects keep the event defaults of day-deps.
+          Explicit build modes are "release" (strict crates.io lock), "published" (update Day
+          crates), "main" or a full Day commit (test Day sources), and "locked" (use the
+          project's own dependency sources).
         type: string
         default: auto
       day-version:
@@ -719,13 +713,11 @@ on:
       preflight-checks:
         description: >-
           Rust checks the preflight job runs before the matrix starts, comma- or space-separated
-          from: fmt, clippy, check, test. The default `fmt` (cargo fmt --all -- --check) takes
-          seconds and needs no build; clippy/check/test compile the whole workspace on the
-          preflight runner and delay every matrix leg behind them, which is why they are opt-in.
-          Empty skips the checks. Any failure fails the run before a single runner builds.
+          from fmt, clippy, check, test. The default "auto" selects fmt and test for the
+          app dependency convention, or fmt for other projects. Empty skips these checks.
         type: string
         required: false
-        default: fmt
+        default: auto
       preflight-exclude:
         description: >-
           Directories the preflight checks leave alone, relative to the repository root, comma-,
@@ -925,7 +917,7 @@ jobs:
       # The plan's Pages decisions, after the check that github-pages admits a tag.
       deploy_web: ${{ steps.pages.outputs.deploy_web }}
       website: ${{ steps.pages.outputs.website }}
-      # What inputs.day-deps resolved to for this run: published, main, or locked (always locked
+      # The resolved dependency mode: release, published, main, or locked (always locked
       # for a setup-command caller, whose project does not exist yet).
       day-deps: ${{ steps.deps.outputs.mode || 'locked' }}
       # The day commit a "main" run builds against; empty otherwise.
@@ -958,16 +950,39 @@ jobs:
         with:
           workspaces: ${{ inputs.project-path }}
 
-      # Which day this run builds against (inputs.day-deps), resolved once for every leg: the
-      # newest release, or the head of every Day repository's default branch through
-      # `day patch --main` (see the day-deps action). It also prepares a lock the checkout can
-      # resolve, which the checks below need: `--locked` refuses to create one.
+      - name: Select app dependency and test defaults
+        id: convention
+        if: inputs.setup-command == ''
+        working-directory: ${{ inputs.project-path }}
+        shell: bash
+        env:
+          REQUEST: ${{ inputs.day-deps }}
+          DAY_MAIN: ${{ github.event.inputs['day-main'] }}
+        run: |
+          set -euo pipefail
+          mode=""
+          checks=fmt
+          if [[ -f Day-appfair.toml || "$REQUEST" == app ]]; then
+            checks="fmt test"
+            if [[ "$GITHUB_REF" == refs/tags/* || "$GITHUB_EVENT_NAME" == release ]]; then
+              mode=release
+            elif [[ "$REQUEST" == auto || "$REQUEST" == app ]]; then
+              case "$GITHUB_EVENT_NAME:$GITHUB_REF:$DAY_MAIN" in
+                schedule:*) mode=published ;;
+                workflow_dispatch:refs/heads/*:true) mode=main ;;
+                *) mode=release ;;
+              esac
+            fi
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "checks=$checks" >> "$GITHUB_OUTPUT"
+
       - name: Resolve the Day dependencies
         id: deps
         if: inputs.setup-command == ''
         uses: daybrite/actions/.github/actions/day-deps@v1
         with:
-          day-deps: ${{ inputs.day-deps }}
+          day-deps: ${{ steps.convention.outputs.mode || inputs.day-deps }}
           path: ${{ inputs.project-path }}
           day-version: ${{ inputs.day-version }}
           day-git: ${{ inputs.day-git }}
@@ -1018,7 +1033,7 @@ jobs:
         if: inputs.setup-command == '' && inputs.preflight-checks != ''
         working-directory: ${{ inputs.project-path }}
         env:
-          CHECKS_IN: ${{ inputs.preflight-checks }}
+          CHECKS_IN: ${{ inputs.preflight-checks == 'auto' && steps.convention.outputs.checks || inputs.preflight-checks }}
           EXCLUDE_IN: ${{ inputs.preflight-exclude }}
         run: |
           set -euo pipefail
@@ -2228,7 +2243,12 @@ jobs:
           # A cold boot can take minutes. Bound only orientation on the already-booted
           # iPad: CoreDevice can stall or temporarily report the capability unavailable.
           "$DAY_BIN" "${args[@]}"
-          rotate=(timeout -k 5s 90s "$DAY_BIN" "${args[@]}" --orientation landscape)
+          # Homebrew installs GNU timeout as gtimeout on the hosted macOS runners.
+          timeout_bin="$(brew --prefix)/opt/coreutils/bin/gtimeout"
+          if [[ ! -x "$timeout_bin" ]]; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install coreutils
+          fi
+          rotate=("$timeout_bin" -k 5s 90s "$DAY_BIN" "${args[@]}" --orientation landscape)
           boot_log="$RUNNER_TEMP/ios-boot.log"
           if "${rotate[@]}" 2>&1 | tee "$boot_log"; then
             exit 0

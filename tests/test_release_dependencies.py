@@ -141,6 +141,67 @@ class ReleaseDependencyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('mode=release', (self.root / 'picked').read_text())
 
+    def test_app_convention_selects_dependencies_and_preflight(self):
+        steps = WORKFLOW['jobs']['preflight']['steps']
+        convention = next(s for s in steps if s.get('id') == 'convention')
+        self.assertEqual(convention['working-directory'], '${{ inputs.project-path }}')
+        self.assertEqual(convention['env']['DAY_MAIN'], "${{ github.event.inputs['day-main'] }}")
+        self.assertIn('steps.convention.outputs.mode || inputs.day-deps',
+                      next(s for s in steps if s.get('id') == 'deps')['with']['day-deps'])
+        self.assertIn('steps.convention.outputs.checks',
+                      next(s for s in steps if s.get('name') == 'First-pass checks')['env']['CHECKS_IN'])
+        workflow_inputs = WORKFLOW[True]['workflow_call']['inputs']
+        self.assertEqual(workflow_inputs['day-deps']['default'], 'auto')
+        self.assertEqual(workflow_inputs['preflight-checks']['default'], 'auto')
+
+        cases = [
+            # flavor, input, event, ref, checkbox -> selected mode (empty forwards input), checks
+            (True, 'auto', 'push', 'heads/main', '', 'release', 'fmt test'),
+            (True, 'auto', 'pull_request', 'pull/1/merge', 'true', 'release', 'fmt test'),
+            (True, 'auto', 'schedule', 'heads/main', '', 'published', 'fmt test'),
+            (True, 'auto', 'workflow_dispatch', 'heads/work', 'true', 'main', 'fmt test'),
+            (True, 'auto', 'workflow_dispatch', 'heads/main', 'false', 'release', 'fmt test'),
+            (True, 'auto', 'workflow_dispatch', 'tags/v1.0.0', 'true', 'release', 'fmt test'),
+            (True, 'main', 'release', 'heads/main', 'true', 'release', 'fmt test'),
+            (True, 'published', 'push', 'tags/v1.0.0', '', 'release', 'fmt test'),
+            (True, 'main', 'push', 'heads/work', '', '', 'fmt test'),
+            (False, 'app', 'pull_request', 'pull/1/merge', '', 'release', 'fmt test'),
+            (False, 'auto', 'push', 'heads/main', '', '', 'fmt'),
+            (False, 'locked', 'push', 'tags/v1.0.0', '', '', 'fmt'),
+        ]
+        for flavor, request, event, ref, box, mode, checks in cases:
+            with self.subTest(flavor=flavor, request=request, event=event, ref=ref, box=box):
+                flavor_manifest = self.root / 'Day-appfair.toml'
+                if flavor:
+                    flavor_manifest.touch()
+                else:
+                    flavor_manifest.unlink(missing_ok=True)
+                output = self.root / 'convention'
+                output.write_text('')
+                subprocess.run(['bash', '-c', convention['run']], cwd=self.root, check=True,
+                               env={**os.environ, 'REQUEST': request, 'DAY_MAIN': box,
+                                    'GITHUB_EVENT_NAME': event, 'GITHUB_REF': 'refs/' + ref,
+                                    'GITHUB_OUTPUT': str(output)})
+                self.assertEqual(output.read_text().splitlines(), ['mode=' + mode, 'checks=' + checks])
+
+    def test_local_install_uses_shared_hooks_and_leaves_the_app_tree_alone(self):
+        subprocess.run(['git', 'init', '--quiet'], cwd=self.root, check=True)
+        helper = SOURCE.with_name('release_lock.py')
+        env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}
+
+        def git(*args):
+            return subprocess.check_output(['git', *args], cwd=self.root, env=env, text=True, stdin=subprocess.DEVNULL).strip()
+
+        before = git('status', '--porcelain', '--untracked-files=all')
+        subprocess.run(['python3', str(helper), 'install'], cwd=self.root, env=env, check=True)
+        self.assertEqual(Path(git('config', '--local', 'core.hooksPath')), helper.parent / 'hooks')
+        check = subprocess.run(['git', 'day-lock', 'check'], cwd=self.root, env=env, text=True, capture_output=True)
+        self.assertNotEqual(check.returncode, 0)
+        self.assertIn('missing Cargo.lock', check.stderr)
+        git('hook', 'run', 'pre-commit')
+        git('hook', 'run', 'pre-push')
+        self.assertEqual(before, git('status', '--porcelain', '--untracked-files=all'))
+
     def test_artifacts_require_preserved_release_lock(self):
         steps = WORKFLOW['jobs']['build']['steps']
         guard = next(s for s in steps if s.get('id') == 'release-lock')
