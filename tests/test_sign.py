@@ -199,7 +199,9 @@ class ShapeTests(unittest.TestCase):
         self.assertIn('echo "INSTALLER_ID=$INSTALLER_ID"', keychain)
         self.assertIn("-T /usr/bin/productbuild", keychain)
         profile = action_step("Take or issue the App Store profile")["run"]
-        self.assertIn("NAME=appstore.provisionprofile; SIGH_PLATFORM=macos", profile)
+        self.assertIn("NAME=appstore.provisionprofile", profile)
+        self.assertNotIn("--force", profile)
+        self.assertIn("fastlane select_profile", profile)
         sign = action_step("Sign the .app into a Mac App Store .pkg")
         self.assertEqual(str(sign["if"]), "inputs.target == 'macos-appkit'")
         self.assertIn('--installer-identity "$INSTALLER_ID"', sign["run"])

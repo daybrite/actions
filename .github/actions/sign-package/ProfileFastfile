@@ -1,0 +1,6 @@
+# Run inside an isolated temporary directory using fastlane's own Ruby and gems.
+require File.join(ENV.fetch('GITHUB_ACTION_PATH'), 'apple_profile')
+
+lane :select_profile do
+  DayAppleProfile.run
+end

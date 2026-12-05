@@ -94,9 +94,9 @@ inputs:
     default: ""
   apple-profile-b64:
     description: >-
-      Base64 App Store provisioning profile (a Mac App Store profile for macos-appkit). Empty asks
-      Apple for one now, for `app-id` against the imported certificate, through the App Store
-      Connect key below (`fastlane sigh`), so the caller stores no profile per app.
+      Base64 App Store provisioning profile (a Mac App Store profile for macos-appkit). Empty
+      reuses a valid profile for the app and imported certificate through the App Store Connect
+      key, or removes expired profiles in the action's naming scope and creates a replacement.
     required: false
     default: ""
   app-id:
@@ -326,6 +326,8 @@ runs:
         TARGET: ${{ inputs.target }}
         # fastlane reports usage to its own servers unless told not to.
         FASTLANE_OPT_OUT_USAGE: "1"
+        FASTLANE_SKIP_UPDATE_CHECK: "1"
+        FASTLANE_SKIP_DOCS: "1"
         PROFILE_B64: ${{ inputs.apple-profile-b64 }}
         APP_ID: ${{ inputs.app-id }}
         APPLE_TEAM: ${{ inputs.apple-team }}
@@ -335,11 +337,11 @@ runs:
         ASC_KEY_PATH: ${{ inputs.asc-key-path }}
       run: |
         set -euo pipefail
-        # A Mac profile is a .provisionprofile, and sigh issues it for the macos platform.
+        # The profile manager selects the App Store profile type for this target.
         if [ "$TARGET" = macos-appkit ]; then
-          NAME=appstore.provisionprofile; SIGH_PLATFORM=macos
+          NAME=appstore.provisionprofile
         else
-          NAME=appstore.mobileprovision; SIGH_PLATFORM=ios
+          NAME=appstore.mobileprovision
         fi
         DEST="$RUNNER_TEMP/$NAME"
         umask 077
@@ -348,8 +350,7 @@ runs:
           printf '%s' "$PROFILE_B64" | tr -d '[:space:]' | base64 --decode > "$DEST"
           echo "using the stored profile"
         else
-          # Otherwise Apple issues one now for the app id, against the certificate imported
-          # above, so no profile is stored or renewed by the caller.
+          # Reuse first; only create when no valid profile contains the imported certificate.
           [ -n "${APP_ID:-}" ] || { echo "::error::no profile (apple-profile-b64) and no app-id to issue one for"; exit 1; }
           if [ -z "${ASC_KEY_PATH:-}" ] && [ -n "${ASC_KEY_B64:-}" ]; then
             ASC_KEY_PATH="$RUNNER_TEMP/asc-for-profile.p8"
@@ -362,16 +363,14 @@ runs:
           # fastlane's API-key file, written where only this job can read it.
           python3 -c 'import json, os, pathlib; print(json.dumps({"key_id": os.environ["ASC_KEY_ID"], "issuer_id": os.environ["ASC_ISSUER"], "key": pathlib.Path(os.environ["ASC_KEY_PATH"]).read_text(), "in_house": False}))' > "$RUNNER_TEMP/asc-key.json"
           command -v fastlane >/dev/null || sudo gem install fastlane --no-document
-          # `--force` regenerates the profile, so it carries the certificate this run signs with.
-          fastlane sigh \
-            --api_key_path "$RUNNER_TEMP/asc-key.json" \
-            --app_identifier "$APP_ID" \
-            ${APPLE_TEAM:+--team_id "$APPLE_TEAM"} \
-            --platform "$SIGH_PLATFORM" \
-            --force \
-            --output_path "$RUNNER_TEMP/profiles" \
-            --filename "$NAME"
-          mv "$RUNNER_TEMP/profiles/$NAME" "$DEST"
+          # Use fastlane's Ruby/gems, including Homebrew's isolated installation. Never load
+          # the submitted app's Fastfile or plugins while holding signing credentials.
+          PROFILE_WORK=$(mktemp -d "$RUNNER_TEMP/day-profile.XXXXXX")
+          trap 'rm -rf "$PROFILE_WORK"; rm -f "$RUNNER_TEMP/asc-key.json" "$RUNNER_TEMP/asc-for-profile.p8"' EXIT
+          mkdir "$PROFILE_WORK/fastlane"
+          cp "$GITHUB_ACTION_PATH/ProfileFastfile" "$PROFILE_WORK/fastlane/Fastfile"
+          export DAY_PROFILE_API_KEY="$RUNNER_TEMP/asc-key.json" DAY_PROFILE_DEST="$DEST"
+          (cd "$PROFILE_WORK" && fastlane select_profile)
           rm -f "$RUNNER_TEMP/asc-key.json" "$RUNNER_TEMP/asc-for-profile.p8"
         fi
         security cms -D -i "$DEST" | plutil -extract UUID raw -o - - >/dev/null \

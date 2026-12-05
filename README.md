@@ -360,6 +360,15 @@ secrets, forwarded through `secrets: inherit`.
 | HarmonyOS signing | `DAY_OHOS_KEYSTORE_B64`, `DAY_OHOS_CERT_B64`, `DAY_OHOS_PROFILE_B64`, `DAY_OHOS_KEY_ALIAS`, `DAY_OHOS_KS_PASS`, `DAY_OHOS_KEY_PASS` |
 
 Apple provisioning profiles can also be issued using the App Store Connect key and team.
+The signing action first reuses an active, unexpired App Store profile for the exact bundle
+ID, platform, and imported distribution certificate. It verifies the downloaded profile's
+team, app identifier, expiration, distribution type, and certificate before signing. If no
+matching profile exists, it removes only expired profiles for that bundle and platform named
+`<bundle-id> AppStore` (the legacy default) or prefixed with `Day <bundle-id> <profile-type> `.
+Valid duplicates, profiles with unknown expiry, and other names are preserved. A replacement
+gets a unique name; a bounded conflict retry refreshes the profile list so a concurrent job's
+valid replacement can be reused. Certificates are never revoked by this process. A supplied
+`apple-profile-b64` continues to take precedence over automatic profile management.
 The Mac App Store `.p12` must contain both Apple Distribution and Mac Installer Distribution
 identities. See [sign-package inputs](.github/actions/sign-package/action.yml) for details.
 
