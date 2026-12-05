@@ -198,11 +198,18 @@ Tag builds and App Fair submission rebuilds verify the committed graph with
 overrides fail validation. Keep pre-1.0 Day requirements at `"0.*"` and use paths for first-party
 workspace crates. Refresh the lock and test before preparing the release tag.
 
-**Daily update PRs.** To enable Dependabot version updates, copy the
-[Cargo configuration](.github/actions/day-deps/dependabot.yml) to the app's
-`.github/dependabot.yml` on its default branch. For apps already using Dependabot, add the Cargo
-entry to their existing configuration. The template checks every day and groups Day and other
-crates into separate lockfile-only PRs. Each app owns its schedule.
+**Daily Cargo updates.** New GitHub-enabled Day apps include
+`.github/dependabot.yml`. For an existing app, copy the
+[Cargo configuration](.github/actions/day-deps/dependabot.yml) to its default branch.
+If the repository already has a Cargo entry for the app’s workspace, update its schedule and
+groups in place. For a nested workspace, set `directory` to the directory containing its lockfile.
+For a sample that ignores `Cargo.lock`, set `versioning-strategy: increase-if-necessary`.
+A clean sample build resolves compatible releases automatically. Dependabot proposes manifest
+changes when a newer release falls outside the declared range.
+
+For a distributed app, Dependabot checks the committed `Cargo.lock` every calendar day, including weekends.
+Compatible direct and transitive updates go into two lockfile-only PR groups,
+`day-crates` for `day-*` crates and `dependencies` for the rest.
 [GitHub’s Dependabot configuration guide](https://docs.github.com/en/code-security/concepts/supply-chain-security/about-the-dependabot-yml-file)
 
 **Local release hooks.** Use a persistent checkout of `daybrite/actions` at `v1`. From each

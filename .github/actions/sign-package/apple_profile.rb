@@ -98,8 +98,10 @@ module DayAppleProfile
     if entitlements['get-task-allow'] || info.key?('ProvisionedDevices') || info['ProvisionsAllDevices']
       raise 'Downloaded profile is not an App Store distribution profile'
     end
-    certificates = info.fetch('DeveloperCertificates').map { |c| c.respond_to?(:string) ? c.string : c }
-    raise 'Downloaded profile does not contain the signing certificate' unless certificates.include?(certificate.to_der)
+    # plist writes DER into a UTF-8 StringIO. Ruby can report unequal strings
+    # despite identical bytes when OpenSSL's DER is tagged ASCII-8BIT.
+    certificates = info.fetch('DeveloperCertificates').map { |c| (c.respond_to?(:string) ? c.string : c).b }
+    raise 'Downloaded profile does not contain the signing certificate' unless certificates.include?(certificate.to_der.b)
   end
 
   def self.run

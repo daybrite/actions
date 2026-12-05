@@ -50,6 +50,19 @@ end
 def check(value)
   raise 'fixture assertion failed' unless value
 end
+def synthetic_certificate
+  key = OpenSSL::PKey::RSA.new(2048)
+  cert = OpenSSL::X509::Certificate.new
+  cert.version = 2
+  cert.serial = 1
+  cert.subject = OpenSSL::X509::Name.parse('/CN=Synthetic Distribution/OU=TEAM')
+  cert.issuer = cert.subject
+  cert.public_key = key.public_key
+  cert.not_before = Time.now - 3600
+  cert.not_after = Time.now + 3600
+  cert.sign(key, OpenSSL::Digest::SHA256.new)
+  cert
+end
 def rejects(message)
   begin
     yield
@@ -139,31 +152,31 @@ class AppleProfileTests(unittest.TestCase):
 
     def test_downloaded_profile_is_checked_before_use(self):
         self.ruby('''
-          cert = OpenStruct.new(to_der: 'synthetic DER')
+          cert = synthetic_certificate
+          # Match plist's PData parser: writing DER into a default StringIO
+          # preserves its UTF-8 label, unlike StringIO.new(cert.to_der).
+          parsed_data = StringIO.new
+          parsed_data.write(cert.to_der)
+          parsed_data.rewind
+          check(parsed_data.string.encoding == Encoding::UTF_8)
+          check(parsed_data.string.bytes == cert.to_der.bytes)
+          check(parsed_data.string != cert.to_der)
           info = {'ExpirationDate' => (DateTime.now + 1),
                   'TeamIdentifier' => ['TEAM'], 'ApplicationIdentifierPrefix' => ['PREFIX'],
                   'Entitlements' => {'application-identifier' => "PREFIX.#{APP}"},
-                  'DeveloperCertificates' => [StringIO.new('synthetic DER')]}
+                  'DeveloperCertificates' => [parsed_data]}
           DayAppleProfile.validate_content(info, APP, 'TEAM', cert)
+          DayAppleProfile.validate_content(info.merge('DeveloperCertificates' => [cert.to_der]), APP, 'TEAM', cert)
           rejects('expired') { DayAppleProfile.validate_content(info.merge('ExpirationDate' => DateTime.now - 1), APP, 'TEAM', cert) }
           rejects('team') { DayAppleProfile.validate_content(info, APP, 'WRONG', cert) }
           rejects('app') { DayAppleProfile.validate_content(info, 'org.example.other', 'TEAM', cert) }
-          rejects('certificate') { DayAppleProfile.validate_content(info, APP, 'TEAM', OpenStruct.new(to_der: 'other')) }
+          rejects('certificate') { DayAppleProfile.validate_content(info, APP, 'TEAM', synthetic_certificate) }
           rejects('distribution') { DayAppleProfile.validate_content(info.merge('ProvisionedDevices' => []), APP, 'TEAM', cert) }
         ''')
 
     def test_certificate_is_selected_from_the_imported_keychain_only(self):
         self.ruby('''
-          key = OpenSSL::PKey::RSA.new(2048)
-          cert = OpenSSL::X509::Certificate.new
-          cert.version = 2
-          cert.serial = 1
-          cert.subject = OpenSSL::X509::Name.parse('/CN=Synthetic Distribution/OU=TEAM')
-          cert.issuer = cert.subject
-          cert.public_key = key.public_key
-          cert.not_before = Time.now - 3600
-          cert.not_after = Time.now + 3600
-          cert.sign(key, OpenSSL::Digest::SHA256.new)
+          cert = synthetic_certificate
           $pem = cert.to_pem
           fingerprint = Digest::SHA1.hexdigest(cert.to_der).upcase
           $identities = "  1) #{fingerprint} \\\"Synthetic Distribution\\\"\\n"
