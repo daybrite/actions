@@ -21,6 +21,33 @@ def day_deps_step(step_id):
     return next(s['run'] for s in DAY_DEPS['runs']['steps'] if s.get('id') == step_id)
 
 
+class CaptureSessionTests(unittest.TestCase):
+    def test_selected_profiles_and_older_clis(self):
+        step = next(s['run'] for s in STEPS if s.get('name') == 'Run dayscripts (${{ matrix.target }})')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cli = root / 'fake day'
+            cli.write_text('#!/bin/bash\nif [[ "$3" == --help ]]; then exit "$HELP_EXIT"; fi\n'
+                           '[[ "$1 $2 $3" == "screenshot ios-session --" ]] || exit 97\n'
+                           'shift 3\nexport WRAPPED=yes\nexec "$@"\n')
+            cli.chmod(0o755)
+            (root / 'run-dayscripts.sh').write_text('echo "ran=${WRAPPED:-no}"; exit 17\n')
+            for target, slug, opt, help_exit, expected in [
+                ('ios-uikit', 'ipad', 'ipad', '0', 'yes'),
+                ('ios-uikit', 'iphone', 'ipad', '0', 'no'),
+                ('ios-uikit', '', 'all', '0', 'yes'),
+                ('ios-uikit', 'ipad', '', '0', 'no'),
+                ('ios-uikit', 'ipad', 'ipad', '1', 'no'),
+                ('macos-appkit', 'ipad', 'all', '0', 'no'),
+            ]:
+                with self.subTest(target=target, slug=slug, opt=opt, help_exit=help_exit):
+                    env = dict(os.environ, DAY_BIN=str(cli), SCRIPT_TARGET=target, DEVICE_SLUG=slug,
+                               XCTEST_CAPTURE=opt, HELP_EXIT=help_exit, RUNNER_TEMP=directory)
+                    result = subprocess.run(['bash', '-c', step], env=env, text=True, capture_output=True)
+                    self.assertEqual(result.returncode, 17, result.stderr)
+                    self.assertEqual(result.stdout.splitlines()[-1], f'ran={expected}')
+
+
 class DayDepsTests(unittest.TestCase):
     """Execute the day-deps resolver with a synthetic git; no network."""
 

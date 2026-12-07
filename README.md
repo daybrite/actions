@@ -155,6 +155,10 @@ with:
     device=medium_tablet, os=36, orientation=landscape, slug=tablet
 ```
 
+On Xcode 27, `ios-xctest-capture: ipad` shares a full-display XCTest capture session across
+the scripts in the iPad job. Use `all` to select every iOS device, including a single-device
+configuration. The default and older CLIs use simctl.
+
 Each line creates a parallel job. The first device also produces the target's packages;
 additional devices produce screenshots and reports. A single line runs just one device.
 

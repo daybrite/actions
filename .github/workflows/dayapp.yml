@@ -422,6 +422,14 @@ on:
         type: string
         required: false
         default: ""
+      ios-xctest-capture:
+        description: >-
+          Opt in to a persistent full-display XCTest capture session for the named iOS
+          device slug, or use all for every iOS device. Defaults to simctl. Requires
+          Xcode 27 and a Day CLI that supports screenshot ios-session.
+        type: string
+        required: false
+        default: ""
       ios-devices:
         description: >-
           Device profiles to run `ios-uikit`'s dayscripts on — one per LINE, each a
@@ -2305,7 +2313,19 @@ jobs:
       - name: Run dayscripts (${{ matrix.target }})
         if: steps.scripts.outputs.found == 'true' && matrix.target != 'android-material' && matrix.target != 'harmony-arkui' && matrix.target != 'web-dom'
         continue-on-error: ${{ inputs.tolerate-failures == true && matrix.tier == 'extra' }}
-        run: bash "$RUNNER_TEMP/run-dayscripts.sh"
+        env:
+          SCRIPT_TARGET: ${{ matrix.target }}
+          DEVICE_SLUG: ${{ matrix.device_slug }}
+          XCTEST_CAPTURE: ${{ inputs.ios-xctest-capture }}
+        run: |
+          if [[ "$SCRIPT_TARGET" == ios-uikit && -n "$XCTEST_CAPTURE" &&
+                ( "$XCTEST_CAPTURE" == all || "$XCTEST_CAPTURE" == "$DEVICE_SLUG" ) ]]; then
+            if "$DAY_BIN" screenshot ios-session --help >/dev/null 2>&1; then
+              exec "$DAY_BIN" screenshot ios-session -- bash "$RUNNER_TEMP/run-dayscripts.sh"
+            fi
+            echo "::notice::This Day CLI predates screenshot ios-session. Using simctl."
+          fi
+          exec bash "$RUNNER_TEMP/run-dayscripts.sh"
 
       # The emulators refuse to start without room for their data disk, and by this point the
       # job's own builds (cargo, gradle, debug AND release on a push) have filled most of the
