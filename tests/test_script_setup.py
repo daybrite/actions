@@ -220,7 +220,7 @@ trap 'echo cleanup >> "$EVENT_LOG"' EXIT
         self.assertNotIn('--skip-build', launches[0])
 
     def test_build_once_while_preserving_separate_native_launches(self):
-        for target, once in [('ios-uikit', ''), ('macos-appkit', 'two.yaml'),
+        for target, once in [('linux-gtk', ''), ('macos-appkit', 'two.yaml'),
                              ('android-material', 'one.yaml two.yaml')]:
             with self.subTest(target=target, once=once):
                 launches = self.run_fixture(target=target, once=once)
@@ -230,15 +230,25 @@ trap 'echo cleanup >> "$EVENT_LOG"' EXIT
                 self.assertEqual([a[a.index('--script') + 1] for a in launches],
                                  ['one.yaml', 'two.yaml'])
 
+    def test_ios_reuses_the_simulator_build_from_the_first_script(self):
+        for once in ('', 'two.yaml', 'one.yaml two.yaml'):
+            with self.subTest(once=once):
+                launches = self.run_fixture(target='ios-uikit', once=once)
+                self.assertEqual([a[a.index('--script') + 1] for a in launches],
+                                 ['one.yaml', 'two.yaml'])
+                self.assertTrue(all('--skip-build' in args for args in launches))
+
     def test_reuse_carries_over_to_once_only_web_launch(self):
         launches = self.run_fixture(target='web-dom', once='two.yaml')
         self.assertNotIn('--skip-build', launches[0])
         self.assertIn('--skip-build', launches[1])
 
     def test_cli_without_skip_build_keeps_building_each_launch(self):
-        launches = self.run_fixture(help_flags='--locales')
-        self.assertEqual(len(launches), 2)
-        self.assertTrue(all('--skip-build' not in args for args in launches))
+        for target in ('android-material', 'ios-uikit'):
+            with self.subTest(target=target):
+                launches = self.run_fixture(target=target, help_flags='--locales')
+                self.assertEqual(len(launches), 2)
+                self.assertTrue(all('--skip-build' not in args for args in launches))
 
     def test_legacy_runner_also_sources_setup(self):
         self.run_fixture(legacy=True)

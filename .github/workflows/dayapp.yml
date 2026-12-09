@@ -1711,12 +1711,9 @@ jobs:
     # result without failing the run. The planner refuses the flag on a target's first row, so
     # the packing row always gates.
     continue-on-error: ${{ matrix.optional }}
-    # The simulator build, XCTest startup and full theme/locale walkthrough can exceed
-    # 90 minutes on a cold iOS runner. Give the selected capture jobs time to finish.
-    timeout-minutes: >-
-      ${{ matrix.target == 'ios-uikit' && inputs.ios-xctest-capture != '' &&
-          (inputs.ios-xctest-capture == 'all' || inputs.ios-xctest-capture == matrix.device_slug) &&
-          120 || 90 }}
+    # Building, packaging and running the full theme/locale matrix on a cold iOS
+    # simulator can exceed 90 minutes with either simctl or XCTest capture.
+    timeout-minutes: ${{ matrix.target == 'ios-uikit' && 120 || 90 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.preflight.outputs.matrix) }}
@@ -2074,12 +2071,14 @@ jobs:
           # verbatim so `day-version: latest` keeps working. DELETE this branch when the
           # first release carrying --locales ships and `latest` resolves to it.
           if $DAY_BIN launch --help 2>/dev/null | grep -q -- --locales; then
-            # Each script still gets a separate launch, but its binary is unchanged. Rebuilding
-            # between scripts repeats Cargo and Xcode (including dSYM generation) for no new
-            # source. Build the first launch, then reuse it; keep older CLIs working too.
+            # Reuse the built app between launches when the CLI supports it. On iOS the
+            # Build step already produced the Debug simulator app, and Pack writes the
+            # device IPA separately, so the first script can reuse the simulator app too.
             REUSEFLAG=""
+            FIRST_REUSEFLAG=""
             if $DAY_BIN launch --help 2>/dev/null | grep -q -- --skip-build; then
               REUSEFLAG="--skip-build"
+              if [ "$COMBO" = ios-uikit ]; then FIRST_REUSEFLAG="$REUSEFLAG"; fi
             fi
             # Computed before the heredoc: quotes nested inside \${var:+…} would be eaten by
             # quote removal during expansion, splitting a two-locale list into two arguments.
@@ -2120,7 +2119,7 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           cd "$PWD"
-          reuse_build=""
+          reuse_build="$FIRST_REUSEFLAG"
           run_one() {
             local flags=()
             [ -z "\$reuse_build" ] || flags+=("\$reuse_build")
