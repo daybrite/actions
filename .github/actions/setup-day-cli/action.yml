@@ -227,7 +227,7 @@ runs:
             exit 1
           fi
           if [ "$EXT" = zip ]; then
-            unzip -q "$DIR/$ASSET" -d "$DIR/bin"
+            python3 -m zipfile -e "$DIR/$ASSET" "$DIR/bin"
             BIN="$DIR/bin/day.exe"
             printf '%s\n' "$RUNNER_TEMP\\day-cli-release\\bin" >> "$GITHUB_PATH"
           else

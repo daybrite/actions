@@ -216,18 +216,36 @@ Compatible direct and transitive updates go into two lockfile-only PR groups,
 `day-crates` for `day-*` crates and `dependencies` for the rest.
 [GitHub’s Dependabot configuration guide](https://docs.github.com/en/code-security/concepts/supply-chain-security/about-the-dependabot-yml-file)
 
-**Local release hooks.** Use a persistent checkout of `daybrite/actions` at `v1`. From each
-app clone, install the shared hooks once with Git, Cargo and Python 3.11 or newer.
+**Local Day dependency hooks.** Use Git, Cargo, Python 3.11 or newer and a persistent
+checkout of `daybrite/actions`. From the directory containing the app's `Day.toml`,
+install the shared hooks once per clone. For a directory of app clones, including
+symlinked App Fair apps, use the second command instead.
 
 ```sh
 python3 /path/to/actions/.github/actions/day-deps/release_lock.py install
+python3 /path/to/actions/.github/actions/day-deps/release_lock.py install --apps-in /path/to/daybrite
 ```
 
-This sets that clone's `core.hooksPath` and adds the `git day-lock` alias. If you maintain a
-custom hooks directory, you can invoke the shared pre-commit and pre-push scripts from it.
-Updating the shared checkout updates the hooks for every clone pointing to it.
+The installer registers `git day-lock` and remembers the app directory. Clones share
+the same implementation. Where hooks already exist, Git's configurable hooks run the
+Day checks alongside them. Git versions without configurable hooks require chaining
+the shared pre-commit and pre-push scripts in the existing hooks directory.
 
-Stage the app version or build-number change, then prepare the release graph.
+Ordinary commits report the compatible crates.io Day updates Cargo resolved, grouped by
+old and new version. The hook checks a temporary copy of the Git index, including
+partially staged manifests. Ignored development patches stay out. Each worktree caches
+the result for 24 hours, keyed by its staged lock, Cargo manifests and toolchain inputs.
+A registry failure or an eight-second Cargo timeout gives an advisory for five minutes.
+Samples that intentionally ignore their app lock skip the hook until a lock is staged.
+
+To apply a warning, stage any manifest edits that should take part in resolution, then run
+`git day-lock refresh --day-only`. Cargo updates registry `day-*` packages together and
+moves other packages only as needed to resolve them. Review and stage the working
+`Cargo.lock` yourself. The hook never edits it or stages files.
+
+A staged app version or build-number bump and a new version tag require a fresh check
+of the full release graph. Pre-push checks the tagged commit. To refresh all compatible
+dependencies before a release, use:
 
 ```sh
 git day-lock refresh
@@ -236,10 +254,9 @@ git add Cargo.lock
 git day-lock check
 ```
 
-The hooks export the Git index to a temporary directory, excluding unstaged edits and ignored
-Cargo patches. The pre-commit hook checks freshness on staged release bumps. Pre-push checks the
-commit behind each new version tag. Both consult crates.io. The manual refresh writes only the
-working `Cargo.lock` for review.
+Release and submission CI build with the committed dependency set. An app that also tests
+framework main can separately run the `day-deps` action in `release` mode followed by
+`cargo check --workspace --locked` on the clean checkout to catch uses of unpublished APIs.
 
 #### Other dependency modes
 

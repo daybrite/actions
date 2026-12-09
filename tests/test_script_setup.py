@@ -145,6 +145,7 @@ class PublishedDepsTests(unittest.TestCase):
             cargo.chmod(0o755)
             env = dict(os.environ, PATH=directory + os.pathsep + os.environ['PATH'],
                        CLI_IN=cli, ARG_LOG=str(root / 'args'),
+                       GITHUB_ACTION_PATH=str(Path(__file__).resolve().parents[1] / '.github/actions/day-deps'),
                        GITHUB_OUTPUT=str(root / 'output'), GITHUB_STEP_SUMMARY=str(root / 'summary'))
             result = subprocess.run(['bash', '-c', day_deps_step('published')], cwd=root, env=env,
                                     capture_output=True, text=True)

@@ -165,11 +165,13 @@ runs:
         # Windows' Python ends each line with CRLF, and cargo rejects a spec ending in `\r`.
         day_crates() {
           python3 - <<'PY' | tr -d '\r'
-        import pathlib, tomllib
-        lock = tomllib.loads(pathlib.Path("Cargo.lock").read_text())
-        for p in lock.get("package", []):
-            if p["name"].startswith("day-") and p.get("source", "").startswith(("registry+", "sparse+")):
-                print(f'{p["name"]}@{p["version"]}')
+        import os, sys
+        from pathlib import Path
+        sys.path.insert(0, os.environ["GITHUB_ACTION_PATH"])
+        from release_lock import day_versions
+        for name, versions in day_versions(Path("Cargo.lock")).items():
+            for version in sorted(versions):
+                print(f"{name}@{version}")
         PY
         }
         SPECS=()
