@@ -1,0 +1,33 @@
+# Copyright © The Daybrite Project
+# SPDX-License-Identifier: MPL-2.0
+
+name: Update native Day dependencies
+description: >-
+  Open pull requests for newer releases of the SwiftPM packages and Maven artifacts that the
+  repository's Cargo.toml and Day.toml files declare (swift-packages, gradle-dependencies).
+inputs:
+  ecosystem:
+    description: '"swiftpm", "maven", or "all".'
+    default: all
+  ci-targets:
+    description: >-
+      The Day targets the repository's CI builds, separated by spaces or commas, when they are
+      not the targets its Day.toml files name. A pull request notes when none of them builds it.
+    default: ""
+  dry-run:
+    description: Print the planned updates as JSON and change nothing.
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        NATIVE_DEPS: ${{ github.action_path }}/native_deps.py
+        ECOSYSTEM: ${{ inputs.ecosystem }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        CI_TARGETS: ${{ inputs.ci-targets }}
+      run: |
+        set -euo pipefail
+        args=(--root "$GITHUB_WORKSPACE" --ecosystem "$ECOSYSTEM" --targets "$CI_TARGETS")
+        if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
+        python3 "$NATIVE_DEPS" "${args[@]}"

@@ -13,6 +13,7 @@ the same for a piece or part, and also tests and publishes its crates.
 | Upload or submit to a store | [Store uploads](#store-uploads) |
 | Host a web app and download page | [Project website](#project-website) |
 | Test and publish a piece or part | [Pieces and parts](#pieces-and-parts) |
+| Get pull requests for newer Swift packages and Maven artifacts | [Native dependency updates](#native-dependency-updates) |
 | Build a flavor or a self-updating app | [Flavors and library releases](#flavors-and-library-releases) |
 | Add Day steps to an existing workflow | [Individual actions](#individual-actions) |
 
@@ -274,6 +275,71 @@ Use `America/New_York` so it stays at the same Eastern time through daylight-sav
 schedule:
   - cron: "30 1 * * *"
     timezone: America/New_York
+```
+
+### Native dependency updates
+
+Dependabot does not see the Swift packages and Maven artifacts a Day crate declares in
+`swift-packages` and `gradle-dependencies`. Day generates the `Package.swift` and
+`build.gradle` that would name them, and never commits them. The `daydeps` workflow checks
+those declarations every night and opens a pull request for each newer release, so CI tests it.
+Add it to any app, piece or part that declares them, as `.github/workflows/native-deps.yml`:
+
+```yaml
+name: native-deps
+on:
+  schedule:
+    - cron: "15 5 * * *"
+      timezone: America/New_York
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-deps:
+    uses: daybrite/actions/.github/workflows/daydeps.yml@v1
+    secrets: inherit
+```
+
+It reads every `Cargo.toml` under `[package.metadata.day]` and every `Day.toml` (app
+extensions) that Git tracks:
+
+| Declaration | Compared with | Changed when |
+|---|---|---|
+| `swift-packages` entry with `url` and `exact` | The package's Git tags | A newer stable release exists. |
+| `swift-packages` entry with `url` and `from` | The package's Git tags | A release has a higher major version. `from` already admits every release before the next major, and CI builds against the newest of them. |
+| `gradle-dependencies` coordinate | `maven-metadata.xml` on Google Maven, Maven Central and the table's `gradle-repositories` | A newer stable release exists. A pre-release version also moves to newer pre-releases. |
+
+Local `path` packages, `branch` and `revision` requirements, and dynamic Maven versions such as
+`2.+` are not checked. Neither is an entry written as a table with `updates = false`, such as an
+artifact whose version must match a Rust crate:
+
+```toml
+gradle-dependencies = [{ name = "org.rustls:rustls-platform-verifier:0.2.0", updates = false }]
+```
+
+Each Swift package gets one pull request, which changes every table that names it. Maven
+artifacts that share a groupId and a current version, such as CameraX's `camera-core` and
+`camera-view`, move together in one pull request; every other artifact gets its own. Swift
+packages and Maven artifacts never share a pull request. Each runs in its own job, so a
+registry outage stops only one of them.
+
+Each pull request has its own branch, `day-deps/swiftpm/<package>` or
+`day-deps/maven/<group>[-<artifact>]`. When a newer release comes out while it is open, the
+workflow replaces the branch and retitles the pull request. It leaves a branch alone after
+someone else commits to it. Close a pull request without merging to skip that version. When no
+`Day.toml` in the repository targets `android-material`, `ios-uikit` or `macos-appkit` as
+needed, the pull request says CI may not build the change.
+
+Pull requests opened with the workflow's `GITHUB_TOKEN` start no workflows, so the workflow
+pushes and opens them as a GitHub App. It reads the App's Client ID and private key from the
+`DAYBRITE_BOT_CLIENT_ID` and `DAYBRITE_BOT_PRIVATE_KEY` secrets. The App needs read and write
+access to contents and pull requests. To see what a run would open without the App, run the
+workflow with `dry-run: true` in its `with:` block, or run the script from a checkout:
+
+```sh
+python3 /path/to/actions/.github/actions/native-deps/native_deps.py --dry-run
 ```
 
 ### Overnight CI scheduling
@@ -637,6 +703,7 @@ outputs.
 | [setup-day-deps](.github/actions/setup-day-deps/action.yml) | Install a target's libraries, SDKs, and optional packaging tools. |
 | [setup-day-cli](.github/actions/setup-day-cli/action.yml) | Install a released CLI, build one from Git, or download a run artifact; export `DAY_BIN`. |
 | [day-deps](.github/actions/day-deps/action.yml) | Select release, published, main, or locked Day dependencies before Cargo commands. |
+| [native-deps](.github/actions/native-deps/action.yml) | Open pull requests for newer Swift packages and Maven artifacts that Day manifests declare. |
 | [sign-package](.github/actions/sign-package/action.yml) | Sign an existing iOS, Android, HarmonyOS, or Mac App Store package. |
 | [store-upload](.github/actions/store-upload/action.yml) | Stage a listing and run a fastlane lane with a signed package. |
 | [publish-crates](.github/actions/publish-crates/action.yml) | Publish workspace crates through Trusted Publishing. |
