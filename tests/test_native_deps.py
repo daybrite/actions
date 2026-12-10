@@ -219,6 +219,11 @@ class PlanTests(Fixture):
                          (GOOGLE, CENTRAL, "https://maven.example.com/releases"))
         self.assertEqual(camera.uncovered, ["android-material"])
 
+    def test_ci_targets_replace_the_day_toml_targets(self):
+        self.write("Cargo.toml", CAMERA)
+        updates = deps.plan(self.root, ("maven",), FixedRegistry(), ci_targets=["android-material"])
+        self.assertEqual({tuple(u.uncovered) for u in updates}, {()})
+
     def test_ecosystems_never_share_a_pull_request(self):
         self.write("Cargo.toml", LOTTIE.replace('from = "4.5.0"', 'exact = "4.5.0"'))
         updates = self.plan()

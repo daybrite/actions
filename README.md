@@ -330,7 +330,12 @@ Each pull request has its own branch, `day-deps/swiftpm/<package>` or
 workflow replaces the branch and retitles the pull request. It leaves a branch alone after
 someone else commits to it. Close a pull request without merging to skip that version. When no
 `Day.toml` in the repository targets `android-material`, `ios-uikit` or `macos-appkit` as
-needed, the pull request says CI may not build the change.
+needed, the pull request says CI may not build the change. A repository whose CI builds apps
+from elsewhere names the targets it builds with `ci-targets: android-material ios-uikit`.
+
+When the repository's `ci.yml` runs on `push` to every branch, each bump starts both a push
+run and a pull request run. Add `"!day-deps/**"` after `"**"` under `push: branches:` so only the
+pull request run tests it.
 
 Pull requests opened with the workflow's `GITHUB_TOKEN` start no workflows, so the workflow
 pushes and opens them as a GitHub App. It reads the App's Client ID and private key from the
