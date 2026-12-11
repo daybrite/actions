@@ -38,8 +38,9 @@ inputs:
     description: >-
       Also install what a dayscript WALKTHROUGH needs beyond a build: the web view's dev libraries
       (an app using day-piece-webview does not link without them), a virtual display, the
-      ImageMagick root-capture screenshot fallback, and CJK fonts so zh-CN screenshots are not
-      tofu. Off by default: a job that only builds and packs does not need any of it.
+      ImageMagick root-capture screenshot fallback, CJK fonts so zh-CN screenshots are not
+      tofu, and for linux-qt the Breeze style a KDE desktop draws Qt apps in. Off by default: a
+      job that only builds and packs does not need any of it.
     required: false
     default: "false"
   java:
@@ -207,13 +208,36 @@ runs:
           # the part reports no engine, where a desktop reports one. A runner has no sound server,
           # so nothing plays either way; the walkthrough's readouts are what it checks.
           case "${{ steps.canonical-target.outputs.target }}" in
-            linux-qt) PKGS="$PKGS qt6-webengine-dev" ;;
+            linux-qt)
+              PKGS="$PKGS qt6-webengine-dev"
+              # Breeze is the widget style a KDE desktop draws Qt apps in. A runner has no
+              # desktop session, and without one Qt draws its fallback style, Fusion, so the
+              # walkthrough's captures would not show what a KDE user sees. Installing the style
+              # selects nothing: a launch asks for it by name (QT_STYLE_OVERRIDE, which
+              # dayapp.yml's dayscript runner sets). The package holds the Qt 6 plugin from
+              # Plasma 6 on (Ubuntu 25.04 and later); before that the same name is the Qt 5
+              # plugin, which this Qt cannot load. `sed` reads every record: a `grep -q` that
+              # stops at the first match can fail the pipeline under pipefail.
+              BREEZE_DEPENDS="$(apt-cache show kde-style-breeze 2>/dev/null \
+                | sed -n 's/^Depends: //p' || true)"
+              case "$BREEZE_DEPENDS" in
+                *libqt6widgets6*) BREEZE=true; PKGS="$PKGS kde-style-breeze" ;;
+              esac
+              ;;
             linux-gtk) PKGS="$PKGS libwebkitgtk-6.0-dev" ;;
           esac
           PKGS="$PKGS xvfb imagemagick fonts-noto-cjk xclip libpulse0"
         fi
         # shellcheck disable=SC2086 # deliberately word-split package lists
         "$GITHUB_ACTION_PATH/apt-install.sh" --no-install-recommends $BASE $PKGS
+        # Breeze animates a state change (a check mark fades in), so a capture taken right after
+        # a dayscript step shows a checked box still drawn empty. The animations are turned off
+        # in the system's configuration directory, which Breeze still reads when a walkthrough
+        # points XDG_CONFIG_HOME somewhere else.
+        if [ "${BREEZE:-}" = true ]; then
+          sudo mkdir -p /etc/xdg
+          printf '[Style]\nAnimationsEnabled=false\n' | sudo tee /etc/xdg/breezerc >/dev/null
+        fi
 
     # What the harmony/web WALKTHROUGHS need beyond a build: the Oniro emulator is a QEMU
     # x86_64 guest (`day devices boot -t harmony-arkui`), and the headless web browser renders the

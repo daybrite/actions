@@ -170,9 +170,18 @@ class PublishedDepsTests(unittest.TestCase):
 
 class ScriptSetupTests(unittest.TestCase):
     def run_fixture(self, fail=False, legacy=False, fast="true", launch_env="",
-                    target="android-material", once="", grants="", help_flags=None):
+                    target="android-material", once="", grants="", help_flags=None,
+                    breeze=False, style=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            # A synthetic Qt: its plugin directory holds the Breeze style only when asked.
+            qmake = root / 'qmake6'
+            qmake.write_text('#!/usr/bin/env bash\n[[ "$*" == "-query QT_INSTALL_PLUGINS" ]] || exit 1\n'
+                             f'echo {root}/qt\n')
+            qmake.chmod(0o755)
+            if breeze:
+                (root / 'qt/styles').mkdir(parents=True)
+                (root / 'qt/styles/breeze6.so').touch()
             cli = root / 'day'
             cli.write_text('''#!/usr/bin/env bash
 if [[ "$*" == 'launch --help' ]]; then
@@ -198,6 +207,10 @@ trap 'echo cleanup >> "$EVENT_LOG"' EXIT
                        HELP_FLAGS=(help_flags if help_flags is not None
                                    else '' if legacy else '--locales --skip-build'),
                        LAUNCH_EXIT='7' if fail else '0')
+            # The style this machine's own session exports is not part of the fixture.
+            env.pop('QT_STYLE_OVERRIDE', None)
+            if style is not None:
+                env['QT_STYLE_OVERRIDE'] = style
             generator = next(s['run'] for s in STEPS if s.get('id') == 'scripts')
             subprocess.run(['bash', '-c', generator], cwd=root, env=env, check=True,
                            capture_output=True, text=True)
@@ -294,6 +307,32 @@ trap 'echo cleanup >> "$EVENT_LOG"' EXIT
                         self.assertNotIn("--fast", args, "older CLIs must still work")
                         if "FIXTURE=1" in override:
                             self.assertIn("FIXTURE=1", args)
+
+    def test_linux_qt_runs_in_breeze_where_the_style_is_installed(self):
+        for legacy, once in [(False, ""), (False, "two.yaml"), (True, "")]:
+            with self.subTest(legacy=legacy, once=once):
+                launches = self.run_fixture(target="linux-qt", legacy=legacy, once=once, breeze=True)
+                self.assertEqual(len(launches), 2)
+                for args in launches:
+                    styles = [a for a in args if a.startswith("QT_STYLE_OVERRIDE=")]
+                    self.assertEqual(styles, ["QT_STYLE_OVERRIDE=breeze"])
+                    self.assertEqual(args[args.index(styles[0]) - 1], "--env")
+
+    def test_breeze_is_left_out_without_the_style_or_on_another_target(self):
+        for target, breeze in [("linux-qt", False), ("linux-gtk", True), ("macos-qt", True)]:
+            with self.subTest(target=target, breeze=breeze):
+                for args in self.run_fixture(target=target, breeze=breeze):
+                    self.assertFalse([a for a in args if a.startswith("QT_STYLE_OVERRIDE=")])
+
+    def test_a_style_the_caller_chose_is_kept(self):
+        # Named in launch-env, it reaches the launch once; exported by target-setup, the app
+        # inherits it and the runner adds nothing.
+        for args in self.run_fixture(target="linux-qt", breeze=True,
+                                     launch_env="QT_STYLE_OVERRIDE=fusion FIXTURE=1"):
+            self.assertEqual([a for a in args if a.startswith("QT_STYLE_OVERRIDE=")],
+                             ["QT_STYLE_OVERRIDE=fusion"])
+        for args in self.run_fixture(target="linux-qt", breeze=True, style="windows"):
+            self.assertFalse([a for a in args if a.startswith("QT_STYLE_OVERRIDE=")])
 
     def test_fast_scripts_defaults_on_in_workflow(self):
         # YAML 1.1 reads the unquoted workflow key `on` as True.

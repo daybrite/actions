@@ -168,6 +168,18 @@ Android names must exist in the runner's `avdmanager list device` catalog. Harmo
 `phone`, `tablet`, or a pixel size such as `1280x800`; its tablet profile tests a wide layout
 while the emulator still identifies as a phone.
 
+### Qt style on Linux
+
+`linux-qt` scripts run in Breeze, the widget style of KDE Plasma, so screenshots show the app
+as a KDE user sees it. A runner has no desktop session, and without one Qt draws its fallback
+style, Fusion. To run in another style, export `QT_STYLE_OVERRIDE` in that target's setup:
+
+```yaml
+with:
+  target-setup: |
+    linux-qt: echo "QT_STYLE_OVERRIDE=fusion" >> "$GITHUB_ENV"
+```
+
 ### Results and failures
 
 The run's **Artifacts** include `dist-<target>` packages and `screenshots-<target>` captures.
@@ -583,6 +595,10 @@ flowchart LR
 Each release page uses that release's packages and screenshots. Development pages use the
 current run's artifacts and carry a development notice. A pending pre-release gets a separate
 tab. Use `tab-release`, `tab-pre-release`, and `tab-main` to choose which tabs appear.
+
+A site with `development-downloads = "github-actions"` in `website/site.toml` links to the
+run’s per-platform ZIPs. Give the calling job `actions: read` to list those artifacts.
+Visitors need a GitHub account to download them before expiry.
 
 The project site deploys on default-branch pushes and version tags after the required builds
 pass. Without `website/site.toml`, `deploy-web` publishes the bare web app on default-branch

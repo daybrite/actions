@@ -62,6 +62,35 @@ class WebsiteTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / "outputs").read_text(), "repository=\nref=main\ncustomization=false\n")
 
+    def test_development_zip_links_use_this_runs_matching_unexpired_artifacts(self):
+        self.theme_config('development-downloads = "github-actions"\n')
+        result = self.run_step("Select the website theme")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("artifact_downloads=true", (self.root / "outputs").read_text())
+        self.env.update(GITHUB_RUN_ID="123", DIST_PREFIX="demo-dist-", ARTIFACT_PREFIX="demo-",
+                        GITHUB_WORKSPACE=str(self.root), GITHUB_ENV=str(self.root / "env"),
+                        TAB_MAIN="true", BRANCH="main", GITHUB_SHA="abc", GITHUB_SERVER_URL="https://github.com")
+        # Synthetic, paginated Actions metadata with a similarly named build and an expired ZIP.
+        live = {"name": "demo-dist-linux-gtk", "id": 3, "size_in_bytes": 42}
+        pages = [{"artifacts": [{"name": "dist-linux-gtk", "id": 1},
+                                {**live, "id": 2, "expired": True}]}, {"artifacts": [live]}]
+        (self.root / "pages").write_text("\n".join(json.dumps(page) for page in pages))
+        (self.root / "bin/gh").write_text('#!/bin/sh\ncat "$RUNNER_TEMP/pages"\n')
+        (self.root / "bin/node").write_text("#!/bin/sh\nexit 0\n")
+        (self.root / "bin/node").chmod(0o755)
+        result = self.run_step("List development download artifacts")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        metadata = (self.root / "outputs").read_text().split("items=")[1].strip()
+        self.assertEqual(json.loads(metadata), [live])
+        self.env["WORKFLOW_ARTIFACTS"] = metadata
+        result = self.run_step("Generate the site data")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        channel, = json.loads((self.root / "channels.json").read_text())
+        self.assertEqual(channel["workflowArtifacts"], [live])
+        self.assertEqual(channel["artifactPrefix"], "demo-")
+        self.assertEqual(channel["runURL"], "https://github.com/daybrite/day-piece-lottie/actions/runs/123")
+        self.assertNotIn("downloads", channel)
+
     def test_repository_theme_and_pinned_ref(self):
         self.theme_config('[theme]\nrepository = "appfair/appsite"\nref = "v1.2.3"\n')
         result = self.run_step("Select the website theme")
