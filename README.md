@@ -454,8 +454,15 @@ unsigned. On version tags, supplied certificates and keys enable release signing
 with incomplete credentials fails the release. Build and test jobs do not receive signing keys.
 
 For signed and notarized macOS downloads, set `signing-environment: release-signing` and put the
-macOS signing secrets in that GitHub environment. Store package credentials are repository
-secrets, forwarded through `secrets: inherit`.
+macOS signing secrets in that GitHub environment. Pass repository signing secrets by name
+when calling across organizations. Within one organization or enterprise you can also
+use `secrets: inherit`.
+
+To require Android release signing, set `android-certificate-sha256` to the 64 hexadecimal
+digits of the publisher certificate's SHA-256 fingerprint. On version tags, preflight
+requires an Android signing row. The signer verifies the APK and AAB against that
+certificate before uploading either package. Missing packages and invalid signatures
+block publication. Leaving the input empty preserves optional signing.
 
 <details>
 <summary>Signing and upload secrets</summary>

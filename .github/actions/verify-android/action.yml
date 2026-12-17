@@ -1,0 +1,51 @@
+name: Verify Android release signatures
+description: Check the APK and every signed bundle entry against the required publisher certificate.
+inputs:
+  directory:
+    description: Directory with one signed Android APK and AAB.
+    required: true
+  certificate-sha256:
+    description: SHA-256 digest of the expected DER signing certificate.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        DIST: ${{ inputs.directory }}
+        EXPECTED: ${{ inputs.certificate-sha256 }}
+      run: |
+        set -euo pipefail
+        shopt -s nullglob
+        apks=("$DIST"/*.apk)
+        bundles=("$DIST"/*.aab)
+        if [[ ${#apks[@]} != 1 || ${#bundles[@]} != 1 || ! "$EXPECTED" =~ ^[[:xdigit:]]{64}$ ]]; then
+          echo "::error::Expected exactly one APK, one AAB and a SHA-256 certificate fingerprint"
+          exit 1
+        fi
+        apk=${apks[0]}
+        bundle=${bundles[0]}
+        tools=("$ANDROID_HOME"/build-tools/*/apksigner)
+        if [[ ${#tools[@]} == 0 ]]; then
+          echo "::error::Missing Android SDK apksigner"
+          exit 1
+        fi
+        signer=$(printf '%s\n' "${tools[@]}" | sort -V | tail -1)
+        report=$("$signer" verify --print-certs "$apk")
+        actual=$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([[:xdigit:]]+)$/\1/p' <<<"$report")
+        if [[ "$(tr A-F a-f <<<"$actual")" != "$(tr A-F a-f <<<"$EXPECTED")" ]]; then
+          echo "::error::APK must have exactly the required signing certificate"
+          exit 1
+        fi
+        java "$GITHUB_ACTION_PATH/VerifyBundle.java" "$bundle" "$EXPECTED"
+
+        # sign-package signs its additional APK in place. Restore its public
+        # name and sidecars only after both signatures have been verified.
+        if [[ "$apk" == *-unsigned.apk ]]; then
+          for file in "$apk" "$apk".*; do
+            dest="${apk%-unsigned.apk}.apk${file#"$apk"}"
+            [[ ! -e "$dest" ]] || { echo "::error::Conflicting APK sidecar"; exit 1; }
+            mv "$file" "$dest"
+          done
+        fi
+        echo "Verified APK and AAB signing certificate $EXPECTED"

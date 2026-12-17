@@ -604,6 +604,14 @@ on:
         type: string
         required: false
         default: ""
+      android-certificate-sha256:
+        description: >-
+          Require the Android release APK and AAB to be signed by this certificate
+          (64 hexadecimal SHA-256 digits). On version tags, fail preflight if the
+          keystore is missing and verify both packages before upload.
+        type: string
+        required: false
+        default: ""
       validate-rebuild:
         description: >-
           After packing, rebuild each artifact from its own recorded provenance and compare
@@ -1604,6 +1612,22 @@ jobs:
             *) echo "::error::deploy-website: accepts '' (auto), 'true', or 'false' — got '$DEPLOY_WEBSITE_IN'"; exit 1 ;;
           esac
           echo "website=$website" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Require Android release signing
+        if: inputs.android-certificate-sha256 != '' && steps.plan.outputs.release == 'true' && steps.plan.outputs.promotion != 'true'
+        env:
+          EXPECTED: ${{ inputs.android-certificate-sha256 }}
+          SIGN_TARGETS: ${{ steps.plan.outputs.sign_targets }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$EXPECTED" =~ ^[[:xdigit:]]{64}$ ]]; then
+            echo "::error::android-certificate-sha256 requires 64 hexadecimal digits"
+            exit 1
+          fi
+          if [[ " $SIGN_TARGETS " != *" android-material "* ]]; then
+            echo "::error::Android signing required. Include android-material and forward DAY_ANDROID_KEYSTORE_B64, DAY_ANDROID_KEY_ALIAS, DAY_KS_PASS and DAY_KEY_PASS by name."
+            exit 1
+          fi
 
       # A tag reaches the github-pages environment only when that environment's deployment rules
       # admit it. Turning Pages on creates the environment admitting the Pages branch alone, so a
@@ -3229,6 +3253,12 @@ jobs:
           ohos-key-alias: ${{ matrix.target == 'harmony-arkui' && secrets.DAY_OHOS_KEY_ALIAS || '' }}
           ohos-keystore-password: ${{ matrix.target == 'harmony-arkui' && secrets.DAY_OHOS_KS_PASS || '' }}
           ohos-key-password: ${{ matrix.target == 'harmony-arkui' && secrets.DAY_OHOS_KEY_PASS || '' }}
+      - name: Verify Android release signatures
+        if: matrix.target == 'android-material' && inputs.android-certificate-sha256 != ''
+        uses: daybrite/actions/.github/actions/verify-android@v1
+        with:
+          directory: ${{ runner.temp }}/dist
+          certificate-sha256: ${{ inputs.android-certificate-sha256 }}
       - name: Upload the signed package
         uses: actions/upload-artifact@v7
         with:
@@ -3318,6 +3348,11 @@ jobs:
           && (needs.sign-updates.result == 'success' || (!inputs.update-signing && needs.sign-updates.result == 'skipped')) }}
     runs-on: ubuntu-latest
     steps:
+      - name: Refuse to publish without the required Android signing job
+        if: inputs.android-certificate-sha256 != '' && needs.sign.result != 'success'
+        run: |
+          echo "::error::Required Android signing did not complete"
+          exit 1
       # The checkout is for `day screenshot index` further down, which reads the project for
       # website/site.toml's host and the app's locale set. Kept out of the workspace root so the
       # artifact downloads below still land in bare `dist-in/` and `shots-in/`.
