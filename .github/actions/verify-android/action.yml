@@ -25,18 +25,13 @@ runs:
         fi
         apk=${apks[0]}
         bundle=${bundles[0]}
-        tools=("$ANDROID_HOME"/build-tools/*/apksigner)
-        if [[ ${#tools[@]} == 0 ]]; then
-          echo "::error::Missing Android SDK apksigner"
+        jars=("$ANDROID_HOME"/build-tools/*/lib/apksigner.jar)
+        if [[ ${#jars[@]} == 0 ]]; then
+          echo "::error::Missing Android SDK apksigner.jar"
           exit 1
         fi
-        signer=$(printf '%s\n' "${tools[@]}" | sort -V | tail -1)
-        report=$("$signer" verify --print-certs "$apk")
-        actual=$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([[:xdigit:]]+)$/\1/p' <<<"$report")
-        if [[ "$(tr A-F a-f <<<"$actual")" != "$(tr A-F a-f <<<"$EXPECTED")" ]]; then
-          echo "::error::APK must have exactly the required signing certificate"
-          exit 1
-        fi
+        jar=$(printf '%s\n' "${jars[@]}" | sort -V | tail -1)
+        java -cp "$jar" "$GITHUB_ACTION_PATH/VerifyApk.java" "$apk" "$EXPECTED"
         java "$GITHUB_ACTION_PATH/VerifyBundle.java" "$bundle" "$EXPECTED"
 
         # sign-package signs its additional APK in place. Restore its public

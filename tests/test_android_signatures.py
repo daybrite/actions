@@ -36,43 +36,90 @@ class AndroidSignatureTests(unittest.TestCase):
         self.assertLess(steps.index(verify), names.index("Upload the signed package"))
         self.assertIn("needs.sign.result != 'success'", JOBS["release"]["steps"][0]["if"])
 
-    def test_require_both_packages_and_exact_signers(self):
+    def test_build_tools_36(self):
+        self.check_signatures("36.0.0")
+
+    def test_build_tools_37(self):
+        self.check_signatures("37.0.0")
+
+    def check_signatures(self, version):
+        sdk = Path(os.environ.get("ANDROID_HOME", "")).resolve()
+        aapt = sdk / "build-tools/36.0.0/aapt2"
+        platform = sdk / "platforms/android-36/android.jar"
+        jar = sdk / "build-tools" / version / "lib/apksigner.jar"
+        for path in (aapt, platform, jar):
+            if not path.is_file():
+                if os.environ.get("GITHUB_ACTIONS"):
+                    self.fail(f"Missing required Android SDK file {path}")
+                self.skipTest(f"Missing Android SDK file {path}")
+
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            # A synthetic JAR-signed bundle and a stub for the Android SDK's report.
+
             def tool(*args):
-                return subprocess.run(args, cwd=root, check=True, capture_output=True).stdout
+                return subprocess.run(args, cwd=root, check=True, stdout=subprocess.PIPE).stdout
 
-            key = ["-keystore", "test.jks", "-storepass", "fixture", "-alias", "test"]
-            tool("keytool", "-genkeypair", *key, "-keyalg", "RSA", "-dname", "CN=Test")
-            pin = hashlib.sha256(tool("keytool", "-exportcert", *key)).hexdigest()
-            bundle = root / "test.aab"
-            with zipfile.ZipFile(bundle, "w") as z:
+            # A real binary Android manifest lets ApkVerifier infer the supported SDK range.
+            (root / "AndroidManifest.xml").write_text(
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+                'package="dev.daybrite.fixture" android:versionCode="1">'
+                '<uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36"/>'
+                '<application/></manifest>')
+            tool(aapt, "link", "-I", platform, "--manifest", "AndroidManifest.xml", "-o", "unsigned.apk")
+            with zipfile.ZipFile(root / "unsigned.apk", "a") as z:
+                z.writestr("assets/fixture.txt", b"original fixture payload")
+            key = ["-keystore", "test.p12", "-storepass", "fixture"]
+            for alias in ("test", "other"):
+                tool("keytool", "-genkeypair", *key, "-alias", alias, "-keyalg", "RSA",
+                     "-dname", f"CN={alias}")
+            pin = hashlib.sha256(tool("keytool", "-exportcert", *key, "-alias", "test")).hexdigest()
+            with zipfile.ZipFile(root / "signed.aab", "w") as z:
                 z.writestr("base/manifest/AndroidManifest.xml", "fixture")
-            tool("jarsigner", *key[:-2], bundle.name, "test")
-            signer = root / "build-tools/36/apksigner"
-            signer.parent.mkdir(parents=True)
-            signer.write_text('#!/bin/sh\ncat "$3"\nexit "$STATUS"\n')
-            signer.chmod(0o755)
+            tool("jarsigner", *key, "signed.aab", "test")
 
-            def verify(success=False, status=0):
+            # Expose exactly one real SDK verifier to the composite action.
+            link = root / "build-tools" / version / "lib/apksigner.jar"
+            link.parent.mkdir(parents=True)
+            link.symlink_to(jar)
+            dist = root / "dist"
+            dist.mkdir()
+            apk = dist / "test-unsigned.apk"
+            bundle = dist / "test.aab"
+            bundle.write_bytes((root / "signed.aab").read_bytes())
+
+            def verify(error=None, expected=pin):
                 result = subprocess.run(["bash", "-c", VERIFY], capture_output=True, text=True,
-                                        env=dict(os.environ, DIST=directory, ANDROID_HOME=directory,
-                                                 GITHUB_ACTION_PATH=str(ACTION), EXPECTED=pin, STATUS=str(status)))
-                self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+                                        env=dict(os.environ, DIST=str(dist), ANDROID_HOME=str(root),
+                                                 GITHUB_ACTION_PATH=str(ACTION), EXPECTED=expected))
+                output = result.stdout + result.stderr
+                if error:
+                    self.assertNotEqual(result.returncode, 0, output)
+                    self.assertIn(error, output)
+                else:
+                    self.assertEqual(result.returncode, 0, output)
 
-            verify()  # missing APK
-            apk = root / "test-unsigned.apk"
-            line = f"Signer #1 certificate SHA-256 digest: {pin}\n"
-            apk.write_text(line + line.replace("#1", "#2"))
-            verify()  # multiple signers
-            apk.write_text(line.replace(pin, "0" * 64))
-            verify()  # wrong signer
-            apk.write_text(line)
-            verify(status=1)  # invalid signature, even if the certificate matches
-            (root / "test-unsigned.apk.buildinfo.json").write_text("{}")
-            verify(success=True)
-            self.assertTrue((root / "test.apk.buildinfo.json").is_file())
+            verify("Expected exactly one APK")
+            apk.write_bytes((root / "unsigned.apk").read_bytes())
+            verify("APK signature verification failed")
+            signer = ["--ks", "test.p12", "--ks-pass", "pass:fixture", "--ks-key-alias"]
+            sign = ["java", "-jar", jar, "sign", "--v4-signing-enabled", "false", "--out", apk]
+            tool(*sign, "--v3-signing-enabled", "false", *signer, "test",
+                 "--next-signer", *signer, "other", "unsigned.apk")
+            verify("Expected one APK signer, found 2")
+            tool(*sign, *signer, "test", "unsigned.apk")
+            verify("Unexpected APK signing certificate", expected="0" * 64)
+            # Keep the signing block intact but change the content it authenticates.
+            signed = apk.read_bytes()
+            self.assertEqual(signed.count(b"original fixture payload"), 1)
+            apk.write_bytes(signed.replace(b"original fixture payload", b"modified fixture payload"))
+            verify("APK signature verification failed")
+            apk.write_bytes(signed)
             with zipfile.ZipFile(bundle, "a") as z:
                 z.writestr("base/assets/unsigned.txt", "unsigned")
-            verify()  # a valid signature on only part of the bundle
+            verify("Expected one signer per AAB entry")
+            self.assertTrue(apk.is_file())
+            bundle.write_bytes((root / "signed.aab").read_bytes())
+            (dist / "test-unsigned.apk.buildinfo.json").write_text("{}")
+            verify(expected=pin.upper())
+            self.assertTrue((dist / "test.apk").is_file())
+            self.assertTrue((dist / "test.apk.buildinfo.json").is_file())
