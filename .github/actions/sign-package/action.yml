@@ -92,6 +92,13 @@ inputs:
       holds.
     required: false
     default: ""
+  ios-entitlements:
+    description: >-
+      iOS only. Absolute path to the app's requested entitlements plist for day sign apply.
+      Pass an empty dictionary to request no extra capabilities. Omitting the file preserves
+      Day's default behavior for existing callers.
+    required: false
+    default: ""
   apple-profile-b64:
     description: >-
       Base64 App Store provisioning profile (a Mac App Store profile for macos-appkit). Empty
@@ -387,10 +394,16 @@ runs:
       env:
         PACKAGE: ${{ inputs.package }}
         SIGNED: ${{ steps.name.outputs.signed }}
+        IOS_ENTITLEMENTS: ${{ inputs.ios-entitlements }}
       run: |
         set -euo pipefail
+        if [ -n "${IOS_ENTITLEMENTS:-}" ] && [ ! -f "$IOS_ENTITLEMENTS" ]; then
+          echo "::error::ios-entitlements must point to an existing plist"
+          exit 1
+        fi
         "$DAY_BIN" sign apply "$PACKAGE" ${SIGNED:+--out "$SIGNED"} \
-          --profile "$SIGN_PROFILE" --identity "$SIGN_ID"
+          --profile "$SIGN_PROFILE" --identity "$SIGN_ID" \
+          ${IOS_ENTITLEMENTS:+--entitlements "$IOS_ENTITLEMENTS"}
         [ -f "$SIGNED" ] || { echo "::error::day sign apply wrote no $SIGNED"; exit 1; }
         if [ "$SIGNED" != "$PACKAGE" ]; then
           rm -f "$PACKAGE"

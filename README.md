@@ -481,7 +481,10 @@ gets a unique name; a bounded conflict retry refreshes the profile list so a con
 valid replacement can be reused. Certificates are never revoked by this process. A supplied
 `apple-profile-b64` continues to take precedence over automatic profile management.
 The Mac App Store `.p12` must contain both Apple Distribution and Mac Installer Distribution
-identities. See [sign-package inputs](.github/actions/sign-package/action.yml) for details.
+identities. When signing an IPA outside its project, pass the absolute path to the app's
+entitlements plist as `ios-entitlements` to the [sign-package action](.github/actions/sign-package/action.yml).
+An empty plist dictionary requests only Day's signing defaults. Omitting this input lets Day
+use the provisioning profile's full set of capabilities when there is no project.
 
 </details>
 

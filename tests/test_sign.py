@@ -303,6 +303,26 @@ class SignStepTests(unittest.TestCase):
             "day-showcase-ios-uikit.ipa.sbom-cdx.json",
         ])
 
+    def test_ios_entitlements_are_one_argument_and_come_only_from_the_input(self):
+        step = action_step("Sign the .ipa")
+        self.assertEqual(step["env"]["IOS_ENTITLEMENTS"], "${{ inputs.ios-entitlements }}")
+        self.assertEqual(ACTION["inputs"]["ios-entitlements"]["default"], "")
+        entitlements = self.root / "Net Skip.entitlements"
+        entitlements.write_text("<plist><dict/></plist>")
+        day = self.root / "bin/day"
+        day.write_text(day.read_text().replace('echo "$@"', 'for arg in "$@"; do echo "$arg"; done'))
+        result = self.run_step("Sign the .ipa", IOS_ENTITLEMENTS=str(entitlements))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        args = (self.root / "day-calls").read_text().splitlines()
+        self.assertEqual(args[-2:], ["--entitlements", str(entitlements)])
+
+    def test_a_missing_ios_entitlements_file_never_falls_back_to_the_profile(self):
+        result = self.run_step("Sign the .ipa", IOS_ENTITLEMENTS=str(self.root / "missing"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ios-entitlements", result.stdout)
+        self.assertFalse((self.root / "day-calls").exists())
+        self.assertTrue(self.ipa.exists())
+
     def test_a_signer_that_wrote_nothing_fails_the_job(self):
         (self.root / "bin/day").write_text("#!/bin/sh\nexit 0\n")
         result = self.run_step("Sign the .ipa")
