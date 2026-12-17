@@ -2,6 +2,7 @@
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -43,11 +44,29 @@ class AndroidSignatureTests(unittest.TestCase):
         self.check_signatures("37.0.0")
 
     def check_signatures(self, version):
-        sdk = Path(os.environ.get("ANDROID_HOME", "")).resolve()
+        home = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+        if not home:
+            if os.environ.get("GITHUB_ACTIONS"):
+                self.fail("Android SDK location is unset")
+            self.skipTest("Set ANDROID_HOME to run Android signing tests")
+        sdk = Path(home).resolve()
         aapt = sdk / "build-tools/36.0.0/aapt2"
         platform = sdk / "platforms/android-36/android.jar"
         jar = sdk / "build-tools" / version / "lib/apksigner.jar"
-        for path in (aapt, platform, jar):
+        required = {aapt: "build-tools;36.0.0", platform: "platforms;android-36",
+                    jar: f"build-tools;{version}"}
+
+        # Hosted runners normally have all three files, even when sdkmanager is
+        # absent from PATH. Only the validation workflow opts in to downloads.
+        missing = sorted({package for path, package in required.items() if not path.is_file()})
+        if missing and os.environ.get("INSTALL_MISSING_ANDROID_TEST_TOOLS") == "1":
+            manager = sdk / "cmdline-tools/latest/bin/sdkmanager"
+            if not os.access(manager, os.X_OK):
+                manager = shutil.which("sdkmanager")
+            if not manager:
+                self.fail(f"Missing {missing} and no sdkmanager in {sdk}/cmdline-tools/latest/bin or PATH")
+            subprocess.run([manager, f"--sdk_root={sdk}", *missing], check=True)
+        for path in required:
             if not path.is_file():
                 if os.environ.get("GITHUB_ACTIONS"):
                     self.fail(f"Missing required Android SDK file {path}")
