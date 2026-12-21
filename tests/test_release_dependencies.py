@@ -99,6 +99,45 @@ class ReleaseDependencyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'crates.io version'):
                 self.validate()
 
+    def test_redirected_locks_are_rejected_before_resolution(self):
+        app = self.root / 'app'
+        app.mkdir()
+        for name in ('Cargo.lock', 'Cargo.toml'):
+            (app / name).write_bytes((self.root / name).read_bytes())
+        for name in ('app/.cargo/config.toml', 'app/.cargo/config', '.cargo/config.toml', 'home/config.toml'):
+            path = self.root / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text('[resolver]\nlockfile-path="build/day/local/Cargo.lock"\n')
+            with self.subTest(config=name), patch.dict(os.environ, CARGO_HOME=str(self.root / 'home')), \
+                 patch.object(release.subprocess, 'check_output') as cargo:
+                with self.assertRaisesRegex(ValueError, 'resolver.lockfile-path'):
+                    release.validate(app, require_tracked=False)
+                cargo.assert_not_called()
+            path.unlink()
+        with patch.dict(os.environ, CARGO_RESOLVER_LOCKFILE_PATH='other/Cargo.lock'), \
+             patch.object(release.subprocess, 'check_output') as cargo:
+            with self.assertRaisesRegex(ValueError, 'CARGO_RESOLVER_LOCKFILE_PATH'):
+                release.validate(app, require_tracked=False)
+            cargo.assert_not_called()
+        self.assertEqual((app / 'Cargo.lock').read_text(), self.lock)
+
+    def test_unrelated_resolver_settings_are_allowed(self):
+        (self.root / '.cargo').mkdir()
+        (self.root / '.cargo/config.toml').write_text('[resolver]\nincompatible-rust-versions="fallback"\n')
+        self.assertEqual(self.validate(), '0.7.12')
+
+    def test_nested_cargo_includes_cannot_redirect_the_lock(self):
+        config = self.root / '.cargo'
+        config.mkdir()
+        (config / 'config.toml').write_text('include = ["shared.toml"]\n')
+        (config / 'shared.toml').write_text('include = [{path="local.toml", optional=true}]\n')
+        self.assertEqual(self.validate(), '0.7.12')
+        (config / 'local.toml').write_text('resolver.lockfile-path = "alt/Cargo.lock"\n')
+        with patch.object(release.subprocess, 'check_output') as cargo:
+            with self.assertRaisesRegex(ValueError, 'local.toml.*resolver.lockfile-path'):
+                release.validate(self.root, require_tracked=False)
+            cargo.assert_not_called()
+
     def test_path_crate_must_be_inside_the_workspace(self):
         self.metadata['packages'][0]['manifest_path'] = '/elsewhere/Cargo.toml'
         with self.assertRaisesRegex(ValueError, 'outside the app workspace'):

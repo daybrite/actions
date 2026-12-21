@@ -114,9 +114,8 @@ runs:
     # A lock this checkout can actually resolve, before anything that depends on one.
     #
     # `--locked` refuses to CREATE a lock, so a repository that commits none fails there. A
-    # committed lock can be just as unusable: `day patch --local` points the day dependencies at a
-    # checkout on the developer's machine, and cargo then REWRITES Cargo.lock to record those
-    # paths. Commit that and the lock describes a machine nobody else has. Both dead ends have the
+    # committed lock can be just as unusable if a local override was resolved into Cargo.lock.
+    # Older Day CLIs shared this file with development builds. Both dead ends have the
     # same cure: `cargo metadata --locked` is precisely the question "does this lock describe this
     # checkout, without changing it?", and a no means throw it away and resolve from the manifest.
     # A healthy lock is left exactly as committed.

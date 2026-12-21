@@ -65,14 +65,38 @@ def graph_errors(root, metadata):
     return errors
 
 
+def cargo_configs(root):
+    """Visit Cargo configuration files and their relative includes once each."""
+    dirs = [p / ".cargo" for p in (root, *root.parents)]
+    home = os.environ.get("CARGO_HOME")
+    dirs.append(root / home if home else Path.home() / ".cargo")
+    files = [d / f for d in dirs for f in ("config", "config.toml")]
+    seen = set()
+    while files:
+        path = files.pop()
+        if not path.is_file() or path.resolve() in seen:
+            continue
+        seen.add(path.resolve())
+        config = tomllib.loads(path.read_text())
+        yield path, config
+        for item in config.get("include", []):
+            name = item.get("path") if isinstance(item, dict) else item
+            if not isinstance(name, str) or not name.endswith(".toml"):
+                raise ValueError(f"{path}: invalid Cargo configuration include")
+            files.append(path.parent / name)
+
+
 def project_errors(root):
     errors = []
-    for name in (".cargo/config", ".cargo/config.toml"):
-        path = root / name
-        if path.exists():
-            config = tomllib.loads(path.read_text())
-            if any(config.get(key) for key in ("patch", "paths", "source")):
-                errors.append(f"{name}: release builds cannot use source overrides")
+    # A redirected lock would make --locked validate a different file from the Git check.
+    if "CARGO_RESOLVER_LOCKFILE_PATH" in os.environ:
+        errors.append("release builds cannot set CARGO_RESOLVER_LOCKFILE_PATH")
+    for path, config in cargo_configs(root):
+        name = path.relative_to(root) if path.is_relative_to(root) else path
+        if "lockfile-path" in config.get("resolver", {}):
+            errors.append(f"{name}: release builds cannot override resolver.lockfile-path")
+        if any(config.get(key) for key in ("patch", "paths", "source")):
+            errors.append(f"{name}: release builds cannot use source overrides")
     errors.extend(manifest_errors(tomllib.loads((root / "Cargo.toml").read_text()), "Cargo.toml"))
     return errors
 
@@ -125,7 +149,7 @@ def main():
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Release dependency validation failed: {error}\n"
               "Prepare and validate a crates.io Cargo.lock, commit it before tagging, "
-              "and remove local/Git source overrides. No lockfile was regenerated.", file=sys.stderr)
+              "and remove source and lockfile overrides. No lockfile was regenerated.", file=sys.stderr)
         return 1
     return 0
 

@@ -212,7 +212,9 @@ to declare the events it wants, and can override the standard `fmt test` preflig
 
 Tag builds and App Fair submission rebuilds verify the committed graph with
 `cargo metadata --locked`. Missing or inconsistent locks, external Git/path crates and source
-overrides fail validation. Keep pre-1.0 Day requirements at `"0.*"` and use paths for first-party
+overrides fail validation. The release validator rejects `resolver.lockfile-path` in Cargo
+configuration and `CARGO_RESOLVER_LOCKFILE_PATH` in the environment so the file checked
+by Cargo is the one tracked in Git. Keep pre-1.0 Day requirements at `"0.*"` and use paths for first-party
 workspace crates. Refresh the lock and test before preparing the release tag.
 
 **Daily Cargo updates.** New GitHub-enabled Day apps include
