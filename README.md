@@ -232,7 +232,7 @@ configuration and `CARGO_RESOLVER_LOCKFILE_PATH` in the environment so the file 
 by Cargo is the one tracked in Git. Keep pre-1.0 Day requirements at `"0.*"` and use paths for first-party
 workspace crates. Refresh the lock and test before preparing the release tag.
 
-**Daily Cargo updates.** New GitHub-enabled Day apps include
+**Weekly Cargo updates.** New GitHub-enabled Day apps include
 `.github/dependabot.yml`. For an existing app, copy the
 [Cargo configuration](.github/actions/day-deps/dependabot.yml) to its default branch.
 If the repository already has a Cargo entry for the app’s workspace, update its schedule and
@@ -241,7 +241,9 @@ For a sample that ignores `Cargo.lock`, set `versioning-strategy: increase-if-ne
 A clean sample build resolves compatible releases automatically. Dependabot proposes manifest
 changes when a newer release falls outside the declared range.
 
-For a distributed app, Dependabot checks the committed `Cargo.lock` every calendar day, including weekends.
+For a distributed app, Dependabot checks the committed `Cargo.lock` once a week. It runs on
+Monday unless the schedule sets a `day`. With several apps, give each a different day to
+spread the pull requests across the week.
 Compatible direct and transitive updates go into two lockfile-only PR groups,
 `day-crates` for `day-*` crates and `dependencies` for the rest.
 [GitHub’s Dependabot configuration guide](https://docs.github.com/en/code-security/concepts/supply-chain-security/about-the-dependabot-yml-file)
