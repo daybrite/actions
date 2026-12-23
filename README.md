@@ -197,6 +197,21 @@ macOS GTK/Qt scripts and HarmonyOS emulator runs. It does not ignore every test 
 
 ### Which Day version is tested?
 
+#### Distributed apps and samples
+
+An app that ships to users, through the App Fair or an app store, commits `Cargo.lock`. It
+follows the release convention in the next section, so each release can be rebuilt from the
+same crates.
+
+A sample ignores its lock. Add `/Cargo.lock` to its `.gitignore` and set `day-deps` to
+`published`, `main`, or `auto`. Each run then resolves the newest compatible version of every
+crate, as a new project's first build does. The `release` and `app` selections require a
+committed lock.
+
+A run that resolves its dependencies keeps the lock it built with as the `day-lock` artifact
+for 30 days. When a sample's nightly run starts failing, compare that lock with the one from
+the last passing run to find the crate that moved.
+
 #### App release dependencies
 
 The app workflow detects the App Fair flavor manifest, `Day-appfair.toml`, in the selected

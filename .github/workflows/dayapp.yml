@@ -1043,7 +1043,9 @@ jobs:
           path: ${{ steps.ship.outputs.dir }}
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 1
+          # Kept for the 30 days in which GitHub lets a job be re-run. A re-run leg downloads
+          # this lock, and a failing run's lock can be compared with the last passing one.
+          retention-days: 30
 
       - name: First-pass checks
         if: inputs.setup-command == '' && inputs.preflight-checks != ''
